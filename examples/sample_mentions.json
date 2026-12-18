@@ -1,0 +1,37 @@
+[
+  {
+    "mention_id": "m1",
+    "text": "Dr. A. Patel",
+    "entity_type": "PERSON",
+    "doc_id": "doc_1",
+    "context": "Dr. A. Patel led the site safety review in March."
+  },
+  {
+    "mention_id": "m2",
+    "text": "Ananya Patel",
+    "entity_type": "PERSON",
+    "doc_id": "doc_4",
+    "context": "Lead investigator Ananya Patel signed off on the pathway assessment."
+  },
+  {
+    "mention_id": "m3",
+    "text": "North Basin",
+    "entity_type": "LOCATION",
+    "doc_id": "doc_1",
+    "context": "Runoff entered the North Basin adjacent to the rail spur."
+  },
+  {
+    "mention_id": "m4",
+    "text": "north basin",
+    "entity_type": "LOCATION",
+    "doc_id": "doc_2",
+    "context": "Sampling near the north basin showed elevated turbidity."
+  },
+  {
+    "mention_id": "m5",
+    "text": "Apex Works",
+    "entity_type": "ORG",
+    "doc_id": "doc_3",
+    "context": "Apex Works operated the original treatment plant until 2018."
+  }
+]
