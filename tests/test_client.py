@@ -469,3 +469,36 @@ def test_resolve_mentions_end_to_end_over_http() -> None:
     paths = [request["path"] for request in server.requests]
     assert paths.count("/api/v1/embeddings") == 1
     assert paths.count("/api/v1/chat/completions") == 2
+
+
+def test_adjudicate_greediness_selects_policy_prompt() -> None:
+    requests: list[dict[str, Any]] = []
+
+    def responder(path: str, body: dict[str, Any], attempt: int) -> dict[str, Any]:
+        requests.append(body)
+        return {
+            "body": _chat_response(
+                json.dumps({"same_entity": False, "reason": "Different."})
+            )
+        }
+
+    mention_a, mention_b = SAMPLE_MENTIONS[:2]
+    with fake_openrouter(responder) as (_, base_url):
+        client = OpenRouterClient(api_key="sk-test", base_url=base_url)
+        client.adjudicate(
+            mention_a, mention_b, model="test/chat", greediness="strict"
+        )
+        client.adjudicate(
+            mention_a, mention_b, model="test/chat", greediness="AGGRESSIVE"
+        )
+
+        with pytest.raises(ValueError, match="greediness must be one of"):
+            client.adjudicate(
+                mention_a, mention_b, model="test/chat", greediness="extreme"
+            )
+
+    strict_system = requests[0]["messages"][0]["content"]
+    aggressive_system = requests[1]["messages"][0]["content"]
+    assert "exact identity or trivial surface variation" in strict_system
+    assert "broader/narrower forms of the same entity family" in aggressive_system
+    assert strict_system != aggressive_system

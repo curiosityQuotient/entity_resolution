@@ -1,0 +1,815 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GSN Safety Case Dataset",
+  "description": "Canonical workspace dataset shape accepted and exported by the Safety Case Reviewer. It models one safety case with one or more GSN versions plus users, review state, threads, evidence and audit history. The importer is more permissive (it fills defaults and accepts a few compatibility aliases), but services producing output should conform to this schema. Semantic constraints that JSON Schema cannot express are documented in docs/gsn-input-schema.md.",
+  "type": "object",
+  "required": ["users", "safetyCase", "versions"],
+  "additionalProperties": false,
+  "properties": {
+    "users": {
+      "$ref": "#/$defs/users"
+    },
+    "safetyCase": {
+      "$ref": "#/$defs/safetyCase"
+    },
+    "layout": {
+      "$ref": "#/$defs/layout"
+    },
+    "versions": {
+      "description": "Versions keyed by version label (canonical export shape) or an array of version objects.",
+      "oneOf": [
+        {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/version"
+          }
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/version"
+          }
+        }
+      ]
+    },
+    "initialVersion": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Optional import hint naming which version label should be opened first. Not emitted by the dataset exporter."
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "isoTimestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "users": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/user"
+      }
+    },
+    "user": {
+      "type": "object",
+      "required": ["id", "display_name", "role", "role_label", "initials"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "display_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string",
+          "enum": ["REVIEWER", "LEAD_ASSESSOR", "AUTHOR", "ADMIN"]
+        },
+        "role_label": {
+          "type": "string"
+        },
+        "initials": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        }
+      }
+    },
+    "safetyCase": {
+      "type": "object",
+      "required": ["id", "title", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "#/$defs/isoTimestamp"
+        },
+        "kind": {
+          "type": "string",
+          "const": "gsn"
+        },
+        "source": {
+          "type": "string"
+        },
+        "variant": {
+          "type": "string"
+        }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "description": "Optional node positions keyed by node id. Missing nodes are placed by the automatic layered layout.",
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/layoutEntry"
+      }
+    },
+    "layoutEntry": {
+      "type": "object",
+      "required": ["x", "y"],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "r": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["w", "h"],
+          "not": {
+            "required": ["r"]
+          }
+        },
+        {
+          "required": ["r"],
+          "not": {
+            "anyOf": [
+              {
+                "required": ["w"]
+              },
+              {
+                "required": ["h"]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "version": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "case_id",
+        "version_label",
+        "lifecycle_state",
+        "created_at",
+        "nodes",
+        "edges",
+        "acps",
+        "artifacts",
+        "evidenceLinks",
+        "reviewStates",
+        "threads",
+        "auditLog"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "case_id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_label": {
+          "type": "string",
+          "minLength": 1
+        },
+        "baseline_version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "baseline_label": {
+          "type": ["string", "null"]
+        },
+        "lifecycle_state": {
+          "type": "string",
+          "enum": ["DRAFT_REVIEW", "IN_REVIEW", "APPROVED", "ARCHIVED"]
+        },
+        "created_at": {
+          "$ref": "#/$defs/isoTimestamp"
+        },
+        "kind": {
+          "type": "string",
+          "const": "gsn"
+        },
+        "nodes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/node"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/edge"
+          }
+        },
+        "acps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/acp"
+          }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "evidenceLinks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidenceLink"
+          }
+        },
+        "reviewStates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reviewState"
+          }
+        },
+        "threads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/thread"
+          }
+        },
+        "auditLog": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/auditEntry"
+          }
+        }
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": [
+        "id",
+        "version_id",
+        "type",
+        "title",
+        "statement",
+        "parent_tree_id",
+        "is_undeveloped",
+        "is_instantiated",
+        "change_status",
+        "subtree_digest",
+        "metadata"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["GOAL", "STRATEGY", "SOLUTION", "CONTEXT", "ASSUMPTION", "JUSTIFICATION", "MODULE"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "statement": {
+          "type": "string"
+        },
+        "parent_tree_id": {
+          "type": ["string", "null"]
+        },
+        "is_undeveloped": {
+          "type": "boolean"
+        },
+        "is_instantiated": {
+          "type": "boolean"
+        },
+        "change_status": {
+          "type": "string",
+          "enum": ["UNCHANGED", "ADDED", "MODIFIED", "IMPACTED_UPSTREAM"]
+        },
+        "subtree_digest": {
+          "type": "string"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "edge": {
+      "type": "object",
+      "required": ["id", "version_id", "source_node_id", "target_node_id", "type", "change_status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "source_node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "target_node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["SUPPORTED_BY", "IN_CONTEXT_OF"]
+        },
+        "change_status": {
+          "type": "string",
+          "enum": ["UNCHANGED", "ADDED", "MODIFIED"]
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      }
+    },
+    "acp": {
+      "type": "object",
+      "required": ["id", "version_id", "target_type", "target_id", "title", "challenge_statement", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "target_type": {
+          "type": "string",
+          "enum": ["NODE", "EDGE"]
+        },
+        "target_id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "challenge_statement": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["UNASSESSED", "IN_REVIEW", "UNRESOLVED", "MITIGATED", "ACCEPTED"]
+        },
+        "sub_argument_module_id": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "artifact": {
+      "type": "object",
+      "required": ["id", "title", "artifact_type", "uri", "sha256_hash", "generated_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact_type": {
+          "type": "string",
+          "enum": ["PDF_REPORT", "TEST_LOG", "DATASET", "MODEL_CARD", "HAZARD_LOG"]
+        },
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256_hash": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[0-9a-fA-F]+$",
+          "description": "SHA-256 digest of the artifact (normally 64 lowercase hexadecimal characters)."
+        },
+        "generated_at": {
+          "$ref": "#/$defs/isoTimestamp"
+        },
+        "tool_provenance": {
+          "type": "string"
+        },
+        "preview": {
+          "description": "Optional inline viewer payload. Omitted or null when the UI should show metadata only.",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/pdfPreview"
+            },
+            {
+              "$ref": "#/$defs/csvPreview"
+            },
+            {
+              "$ref": "#/$defs/markdownPreview"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "pdfPreview": {
+      "type": "object",
+      "required": ["kind", "pages"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "pdf"
+        },
+        "docTitle": {
+          "type": "string"
+        },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["page", "paragraphs"],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "heading": {
+                "type": "string"
+              },
+              "paragraphs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "highlight": {
+          "type": "object",
+          "required": ["page", "quote"],
+          "additionalProperties": false,
+          "properties": {
+            "page": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "quote": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "csvPreview": {
+      "type": "object",
+      "required": ["kind", "columns", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "csv"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": ["string", "number", "boolean", "null"]
+            }
+          }
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "markdownPreview": {
+      "type": "object",
+      "required": ["kind", "sections"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "markdown"
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["heading"],
+            "additionalProperties": false,
+            "properties": {
+              "heading": {
+                "type": "string"
+              },
+              "body": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "bullets": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "highlightSection": {
+          "type": "string"
+        }
+      }
+    },
+    "evidenceLink": {
+      "type": "object",
+      "required": ["id", "version_id", "solution_node_id", "artifact_id", "locator"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "solution_node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "artifact_id": {
+          "$ref": "#/$defs/id"
+        },
+        "locator": {
+          "$ref": "#/$defs/locator"
+        }
+      }
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "section": {
+          "type": "string"
+        },
+        "row_range": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "integer",
+              "minimum": 0
+            }
+          ],
+          "minItems": 2,
+          "maxItems": 2,
+          "items": false
+        },
+        "excerpt_quote": {
+          "type": "string"
+        }
+      }
+    },
+    "reviewState": {
+      "type": "object",
+      "required": [
+        "id",
+        "version_id",
+        "node_id",
+        "reviewer_id",
+        "verdict",
+        "reviewed_at",
+        "stale_due_to_upstream_change"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "node_id": {
+          "$ref": "#/$defs/id"
+        },
+        "reviewer_id": {
+          "$ref": "#/$defs/id"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "UNREVIEWED",
+            "IN_REVIEW",
+            "ACCEPTED",
+            "ACCEPTED_WITH_CAVEAT",
+            "QUERY_RAISED",
+            "REJECTED"
+          ]
+        },
+        "reviewed_at": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "stale_due_to_upstream_change": {
+          "type": "boolean"
+        }
+      }
+    },
+    "thread": {
+      "type": "object",
+      "required": ["id", "version_id", "anchor_type", "anchor_id", "severity", "status", "created_at", "comments"],
+      "anyOf": [
+        {
+          "required": ["created_by"]
+        },
+        {
+          "required": ["author_id"]
+        }
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "anchor_type": {
+          "type": "string",
+          "enum": ["NODE", "EDGE", "ACP", "EVIDENCE_LINK"]
+        },
+        "anchor_id": {
+          "$ref": "#/$defs/id"
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["OBSERVATION", "QUERY", "NON_CONFORMANCE"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["OPEN", "ADDRESSED_BY_AUTHOR", "VERIFIED_CLOSED"]
+        },
+        "created_by": {
+          "$ref": "#/$defs/id"
+        },
+        "author_id": {
+          "$ref": "#/$defs/id"
+        },
+        "created_at": {
+          "$ref": "#/$defs/isoTimestamp"
+        },
+        "comments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/comment"
+          }
+        }
+      }
+    },
+    "comment": {
+      "type": "object",
+      "required": ["id", "author_id", "body", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "thread_id": {
+          "$ref": "#/$defs/id"
+        },
+        "author_id": {
+          "$ref": "#/$defs/id"
+        },
+        "author_display_name": {
+          "type": "string"
+        },
+        "author_role": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["REVIEWER", "AUTHOR"]
+        },
+        "role_label": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "$ref": "#/$defs/isoTimestamp"
+        }
+      }
+    },
+    "auditEntry": {
+      "type": "object",
+      "required": [
+        "id",
+        "version_id",
+        "actor_id",
+        "actor_role",
+        "action",
+        "target_type",
+        "target_id",
+        "before_value",
+        "after_value",
+        "timestamp"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "actor_id": {
+          "$ref": "#/$defs/id"
+        },
+        "actor_role": {
+          "type": "string",
+          "enum": ["REVIEWER", "LEAD_ASSESSOR", "AUTHOR", "ADMIN"]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "VERDICT_CHANGED",
+            "THREAD_CREATED",
+            "COMMENT_ADDED",
+            "THREAD_STATUS_CHANGED",
+            "VERSION_INGESTED",
+            "DIFF_COMPUTED"
+          ]
+        },
+        "target_type": {
+          "type": "string",
+          "enum": ["NODE", "EDGE", "ACP", "EVIDENCE_LINK", "THREAD", "VERSION"]
+        },
+        "target_id": {
+          "$ref": "#/$defs/id"
+        },
+        "before_value": {
+          "type": ["object", "array", "string", "number", "boolean", "null"]
+        },
+        "after_value": {
+          "type": ["object", "array", "string", "number", "boolean", "null"]
+        },
+        "timestamp": {
+          "$ref": "#/$defs/isoTimestamp"
+        }
+      }
+    }
+  }
+}

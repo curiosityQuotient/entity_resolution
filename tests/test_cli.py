@@ -64,6 +64,202 @@ def test_example_file_matches_builtin_sample() -> None:
     assert load_mentions(example) == SAMPLE_MENTIONS
 
 
+def test_parse_entity_extraction_export() -> None:
+    export = {
+        "source": "input/report.pdf",
+        "entities": [
+            {
+                "entity_type": "chemical_hazard",
+                "mentions": [
+                    {"id": "m1", "text": "oil", "passage": "Oil leaked."},
+                    {"id": "m2", "text": "mineral oil", "passage": "Mineral oil was stored."},
+                ],
+            },
+            {
+                "entity_type": "location",
+                "mentions": [
+                    {"id": "m3", "text": "lake", "passage": "Near a lake."},
+                ],
+            },
+        ],
+    }
+
+    assert parse_mentions(json.dumps(export)) == [
+        Mention(
+            "m1",
+            "oil",
+            "chemical_hazard",
+            "input/report.pdf",
+            "Oil leaked.",
+            source_entity_id="entity_0",
+        ),
+        Mention(
+            "m2",
+            "mineral oil",
+            "chemical_hazard",
+            "input/report.pdf",
+            "Mineral oil was stored.",
+            source_entity_id="entity_0",
+        ),
+        Mention(
+            "m3",
+            "lake",
+            "location",
+            "input/report.pdf",
+            "Near a lake.",
+            source_entity_id="entity_1",
+        ),
+    ]
+
+
+def test_parse_entity_export_keeps_metadata_and_drops_prefix_fragments() -> None:
+    export = {
+        "source": "input/report.pdf",
+        "entities": [
+            {
+                "id": "ent-contractor",
+                "canonical_name": "Oil Spill Response Contractor",
+                "aliases": ["spill response provider"],
+                "entity_type": "administrative_control",
+                "mentions": [
+                    {
+                        "id": "m-long",
+                        "text": "Oil Spill Response Contractor",
+                        "passage": "Oil Spill Response Contractor: [To be completed]",
+                    }
+                ],
+            },
+            {
+                "id": "ent-spill",
+                "canonical_name": "Oil Spill",
+                "aliases": [],
+                "entity_type": "condition",
+                "mentions": [
+                    {
+                        "id": "m-fragment",
+                        "text": "Oil Spill",
+                        "passage": "Oil Spill Response Contractor: [To be completed]",
+                    }
+                ],
+            },
+        ],
+    }
+
+    mentions = parse_mentions(json.dumps(export))
+
+    assert len(mentions) == 1
+    assert mentions[0] == Mention(
+        "m-long",
+        "Oil Spill Response Contractor",
+        "administrative_control",
+        "input/report.pdf",
+        "Oil Spill Response Contractor: [To be completed]",
+        source_entity_id="ent-contractor",
+        canonical_name="Oil Spill Response Contractor",
+        aliases=("spill response provider",),
+    )
+
+
+@pytest.mark.parametrize(
+    ("export", "match"),
+    [
+        ({"source": "s", "entities": {}}, "'entities' must be a JSON array"),
+        ({"entities": []}, "top-level field: source"),
+        ({"source": "s", "entities": [1]}, "Entity at index 0 must be a JSON object"),
+        (
+            {"source": "s", "entities": [{"mentions": []}]},
+            "Entity at index 0 is missing required field: entity_type",
+        ),
+        (
+            {"source": "s", "entities": [{"entity_type": "T"}]},
+            "Entity at index 0 is missing required field: mentions",
+        ),
+        (
+            {"source": "s", "entities": [{"entity_type": "T", "mentions": [1]}]},
+            "Entity at index 0, mention at index 0 must be a JSON object",
+        ),
+        (
+            {
+                "source": "s",
+                "entities": [{"entity_type": "T", "mentions": [{"id": "m1"}]}],
+            },
+            "missing required field\\(s\\): text, passage",
+        ),
+        (
+            {
+                "source": "s",
+                "entities": [
+                    {
+                        "entity_type": "T",
+                        "mentions": [{"id": "m1", "text": " ", "passage": "p"}],
+                    }
+                ],
+            },
+            "text must be a non-empty string",
+        ),
+        (
+            {
+                "source": "s",
+                "entities": [
+                    {"entity_type": "T", "mentions": [{"id": "m1", "text": "a", "passage": "p"}]},
+                    {"entity_type": "T", "mentions": [{"id": "m1", "text": "b", "passage": "q"}]},
+                ],
+            },
+            "Duplicate mention_id",
+        ),
+    ],
+)
+def test_parse_entity_export_reports_clear_errors(
+    export: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(InputError, match=match):
+        parse_mentions(json.dumps(export))
+
+
+def test_environmental_safety_example_flattens_to_mentions() -> None:
+    example = (
+        Path(__file__).resolve().parents[1]
+        / "examples"
+        / "Environmental_Safety_Assessment_Oil_Storage.entities.json"
+    )
+    mentions = load_mentions(example)
+
+    assert len(mentions) == 125
+    assert len({mention.mention_id for mention in mentions}) == 125
+    assert mentions[0] == Mention(
+        mention_id="95167d3f-e339-4f26-ab3e-062e7bc1cb73",
+        text="mineral oil",
+        entity_type="chemical_hazard",
+        doc_id="input/Environmental_Safety_Assessment_Oil_Storage.pdf",
+        context=(
+            "The enclosure houses ten standard 205-litre barrels containing mineral "
+            "oil, positioned in an arrangement that permits inspection and access for "
+            "handling operations."
+        ),
+        source_entity_id="c35b69ab-338d-449b-b8b8-128de6a7d271",
+        canonical_name="mineral oil",
+        aliases=("petroleum-derived product", "oil"),
+    )
+    assert "Oil Spill" not in {mention.text for mention in mentions}
+    assert {mention.entity_type for mention in mentions} == {
+        "administrative_control",
+        "biological_hazard",
+        "chemical_hazard",
+        "condition",
+        "ecological_receptor",
+        "engineered_control",
+        "environmental_media",
+        "human_receptor",
+        "infrastructure",
+        "location",
+        "physical_hazard",
+        "process_hazard",
+        "regulatory_reference",
+        "timeframe",
+        "transport_mechanism",
+    }
+
+
 def test_cli_sample_text_output(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -96,13 +292,14 @@ def test_cli_sample_text_output(
         "m4",
         "m5",
     ]
-    assert calls["top_k"] == 2
+    assert calls["top_k"] == 4
     assert calls["min_similarity"] == 0.0
     assert calls["embed_model"] is None
     assert calls["chat_model"] is None
     assert calls["max_workers"] == 4
     assert calls["batch_size"] == 64
     assert calls["temperature"] == 0.0
+    assert calls["greediness"] == "balanced"
 
 
 def test_cli_json_output_file_and_overrides(
@@ -139,6 +336,8 @@ def test_cli_json_output_file_and_overrides(
             "--batch-size",
             "5",
             "--no-temperature",
+            "--greediness",
+            "aggressive",
             "--format",
             "json",
             "--output",
@@ -165,6 +364,7 @@ def test_cli_json_output_file_and_overrides(
     assert captured_calls["max_workers"] == 2
     assert captured_calls["batch_size"] == 5
     assert captured_calls["temperature"] is None
+    assert captured_calls["greediness"] == "aggressive"
 
 
 def test_cli_reads_mentions_from_stdin(

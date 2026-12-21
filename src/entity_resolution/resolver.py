@@ -9,8 +9,10 @@ import numpy as np
 from .client import (
     DEFAULT_CHAT_MODEL,
     DEFAULT_EMBED_MODEL,
+    DEFAULT_GREEDINESS,
     Adjudication,
     OpenRouterClient,
+    normalize_greediness,
 )
 from .models import Mention
 
@@ -74,7 +76,47 @@ def _validate_unique_ids(mentions: Sequence[Mention]) -> None:
 
 
 def _mention_text(mention: Mention) -> str:
-    return f"[{mention.entity_type}] {mention.text} | Context: {mention.context}"
+    parts = [f"[{mention.entity_type}] {mention.text}"]
+    if mention.canonical_name and mention.canonical_name != mention.text:
+        parts.append(f"Entity: {mention.canonical_name}")
+    if mention.aliases:
+        parts.append("Aliases: " + ", ".join(mention.aliases))
+    parts.append(f"Context: {mention.context}")
+    return " | ".join(parts)
+
+
+def _apply_source_entity_links(
+    union_find: UnionFind, mentions: Sequence[Mention]
+) -> None:
+    """Union mentions that came from the same extracted source entity."""
+
+    first_by_source: dict[tuple[str, str], str] = {}
+    for mention in mentions:
+        source_entity_id = mention.source_entity_id
+        if not source_entity_id:
+            continue
+        key = (mention.doc_id, source_entity_id)
+        first = first_by_source.get(key)
+        if first is None:
+            first_by_source[key] = mention.mention_id
+        else:
+            union_find.union(first, mention.mention_id)
+
+
+def _filter_connected_candidates(
+    union_find: UnionFind,
+    mentions: Sequence[Mention],
+    candidates: Sequence[tuple[int, int]],
+) -> list[tuple[int, int]]:
+    filtered: list[tuple[int, int]] = []
+    for pair in candidates:
+        i, j = pair
+        if union_find.find(mentions[i].mention_id) == union_find.find(
+            mentions[j].mention_id
+        ):
+            continue
+        filtered.append(pair)
+    return filtered
 
 
 def _type_key(entity_type: str) -> str:
@@ -119,7 +161,7 @@ def _retrieve_candidates_from_embeddings(
 def retrieve_candidates(
     mentions: Sequence[Mention],
     embed_model: str | None = None,
-    top_k: int = 2,
+    top_k: int = 4,
     *,
     min_similarity: float = 0.0,
     batch_size: int = 64,
@@ -164,6 +206,7 @@ def adjudicate_pair(
     chat_model: str | None = None,
     *,
     temperature: float | None = 0.0,
+    greediness: str = DEFAULT_GREEDINESS,
     client: OpenRouterClient | None = None,
 ) -> Adjudication:
     """Adjudicate one mention pair and return the verdict plus its reason."""
@@ -173,11 +216,13 @@ def adjudicate_pair(
     resolved_chat_model = _resolve_model(
         chat_model, "OPENROUTER_CHAT_MODEL", DEFAULT_CHAT_MODEL
     )
+    resolved_greediness = normalize_greediness(greediness)
     return client.adjudicate(
         mention_a,
         mention_b,
         model=resolved_chat_model,
         temperature=temperature,
+        greediness=resolved_greediness,
     )
 
 
@@ -187,6 +232,7 @@ def llm_adjudicate(
     chat_model: str | None = None,
     *,
     temperature: float | None = 0.0,
+    greediness: str = DEFAULT_GREEDINESS,
     client: OpenRouterClient | None = None,
 ) -> bool:
     """Return True when the chat model judges both mentions to be the same entity."""
@@ -196,6 +242,7 @@ def llm_adjudicate(
         mention_b,
         chat_model,
         temperature=temperature,
+        greediness=greediness,
         client=client,
     ).same_entity
 
@@ -207,6 +254,7 @@ def _adjudicate_candidates(
     client: OpenRouterClient,
     chat_model: str,
     temperature: float | None,
+    greediness: str,
     max_workers: int,
 ) -> list[Adjudication]:
     def adjudicate(pair: tuple[int, int]) -> Adjudication:
@@ -216,6 +264,7 @@ def _adjudicate_candidates(
             mentions[j],
             model=chat_model,
             temperature=temperature,
+            greediness=greediness,
         )
 
     if max_workers == 1 or len(candidates) <= 1:
@@ -234,7 +283,7 @@ def _adjudicate_candidates(
 
 def resolve_mentions(
     mentions: Sequence[Mention],
-    top_k: int = 2,
+    top_k: int = 4,
     *,
     embed_model: str | None = None,
     chat_model: str | None = None,
@@ -242,6 +291,7 @@ def resolve_mentions(
     batch_size: int = 64,
     max_workers: int = 4,
     temperature: float | None = 0.0,
+    greediness: str = DEFAULT_GREEDINESS,
     client: OpenRouterClient | None = None,
 ) -> dict[str, list[Mention]]:
     """Cluster mentions that refer to the same real-world entity.
@@ -249,11 +299,14 @@ def resolve_mentions(
     Pipeline:
     1. Embed mentions in batches through OpenRouter.
     2. Retrieve up to ``top_k`` same-type candidates per mention.
-    3. Ask the chat model to adjudicate each unique candidate pair.
+    3. Ask the chat model to adjudicate each unique candidate pair using the
+       requested ``greediness`` policy (``strict``, ``balanced``, or
+       ``aggressive``).
     4. Merge accepted pairs with union-find.
     """
 
     _validate_top_k(top_k)
+    resolved_greediness = normalize_greediness(greediness)
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
     if max_workers < 1:
@@ -263,8 +316,12 @@ def resolve_mentions(
     _validate_unique_ids(mention_list)
     if not mention_list:
         return {}
+
+    union_find = UnionFind(mention.mention_id for mention in mention_list)
+    _apply_source_entity_links(union_find, mention_list)
+
     if top_k == 0:
-        return {mention.mention_id: [mention] for mention in mention_list}
+        return _collect_clusters(union_find, mention_list)
 
     resolved_embed_model = _resolve_model(
         embed_model, "OPENROUTER_EMBED_MODEL", DEFAULT_EMBED_MODEL
@@ -274,8 +331,6 @@ def resolve_mentions(
     )
     if client is None:
         client = OpenRouterClient()
-
-    union_find = UnionFind(mention.mention_id for mention in mention_list)
 
     embeddings = client.embed(
         [_mention_text(mention) for mention in mention_list],
@@ -288,6 +343,9 @@ def resolve_mentions(
         top_k=top_k,
         min_similarity=min_similarity,
     )
+    candidates = _filter_connected_candidates(
+        union_find, mention_list, candidates
+    )
 
     if candidates:
         verdicts = _adjudicate_candidates(
@@ -296,6 +354,7 @@ def resolve_mentions(
             client=client,
             chat_model=resolved_chat_model,
             temperature=temperature,
+            greediness=resolved_greediness,
             max_workers=max_workers,
         )
         for (i, j), verdict in zip(candidates, verdicts):
@@ -304,8 +363,14 @@ def resolve_mentions(
                     mention_list[i].mention_id, mention_list[j].mention_id
                 )
 
+    return _collect_clusters(union_find, mention_list)
+
+
+def _collect_clusters(
+    union_find: UnionFind, mentions: Sequence[Mention]
+) -> dict[str, list[Mention]]:
     clusters: dict[str, list[Mention]] = {}
-    for mention in mention_list:
+    for mention in mentions:
         root = union_find.find(mention.mention_id)
         clusters.setdefault(root, []).append(mention)
     return clusters

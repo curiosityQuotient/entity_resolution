@@ -27,6 +27,7 @@ class FakeClient:
         self.verdicts = dict(verdicts or {})
         self.embed_calls: list[dict[str, Any]] = []
         self.adjudicate_calls: list[tuple[str, str, str, float | None]] = []
+        self.greediness_calls: list[str] = []
 
     def embed(self, texts, model, *, batch_size=64):
         self.embed_calls.append(
@@ -34,10 +35,19 @@ class FakeClient:
         )
         return self.embeddings
 
-    def adjudicate(self, mention_a, mention_b, model, *, temperature=0.0):
+    def adjudicate(
+        self,
+        mention_a,
+        mention_b,
+        model,
+        *,
+        temperature=0.0,
+        greediness="balanced",
+    ):
         self.adjudicate_calls.append(
             (mention_a.mention_id, mention_b.mention_id, model, temperature)
         )
+        self.greediness_calls.append(greediness)
         key = (mention_a.mention_id, mention_b.mention_id)
         reverse = (mention_b.mention_id, mention_a.mention_id)
         value = self.verdicts.get(key, self.verdicts.get(reverse, False))
@@ -233,3 +243,108 @@ def test_mention_requires_non_empty_core_fields() -> None:
         Mention("m1", "text", "PERSON", " ", "ctx")
     with pytest.raises(ValueError, match="context"):
         Mention("m1", "text", "PERSON", "doc", None)  # type: ignore[arg-type]
+
+
+def test_source_entities_are_must_link_and_metadata_joins_embedding_text() -> None:
+    mentions = [
+        Mention(
+            "a1",
+            "written spill response procedure",
+            "administrative_control",
+            "doc",
+            "A written spill response procedure should be developed.",
+            source_entity_id="ent-1",
+            canonical_name="written spill response procedure",
+            aliases=("spill response procedure", "written operational procedures"),
+        ),
+        Mention(
+            "a2",
+            "written procedures",
+            "administrative_control",
+            "doc",
+            "Written procedures should be established for handling operations.",
+            source_entity_id="ent-1",
+            canonical_name="written spill response procedure",
+            aliases=("spill response procedure", "written operational procedures"),
+        ),
+        Mention(
+            "b1",
+            "written spill response procedure",
+            "administrative_control",
+            "doc",
+            "Fifth, a written spill response procedure must be in place.",
+            source_entity_id="ent-2",
+            canonical_name="written spill response procedure",
+        ),
+    ]
+    fake = FakeClient(
+        np.ones((3, 2), dtype=np.float32),
+        verdicts={("a1", "b1"): True},
+    )
+
+    groups = resolve_mentions(mentions, top_k=2, max_workers=1, client=fake)
+
+    assert [[m.mention_id for m in members] for members in groups.values()] == [
+        ["a1", "a2", "b1"]
+    ]
+    assert ("a1", "a2") not in {
+        (first, second) for first, second, _, _ in fake.adjudicate_calls
+    }
+    assert "Entity: written spill response procedure" in fake.embed_calls[0]["texts"][1]
+    assert "Aliases: spill response procedure, written operational procedures" in (
+        fake.embed_calls[0]["texts"][1]
+    )
+
+
+def test_top_k_zero_still_honors_source_entity_must_link() -> None:
+    mentions = [
+        Mention("a1", "written procedures", "administrative_control", "doc", "c1",
+                source_entity_id="ent-1"),
+        Mention("a2", "written procedures", "administrative_control", "doc", "c2",
+                source_entity_id="ent-1"),
+        Mention("b1", "spill kit", "engineered_control", "doc", "c3",
+                source_entity_id="ent-2"),
+    ]
+
+    groups = resolve_mentions(mentions, top_k=0, client=None)
+
+    assert [[m.mention_id for m in members] for members in groups.values()] == [
+        ["a1", "a2"],
+        ["b1"],
+    ]
+
+
+def test_greediness_is_validated_and_forwarded_to_adjudication() -> None:
+    fake = FakeClient(
+        SAMPLE_EMBEDDINGS,
+        verdicts={("m1", "m2"): True, ("m3", "m4"): False},
+    )
+
+    resolve_mentions(
+        SAMPLE_MENTIONS,
+        top_k=2,
+        max_workers=1,
+        greediness="aggressive",
+        client=fake,
+    )
+
+    assert fake.greediness_calls
+    assert set(fake.greediness_calls) == {"aggressive"}
+
+    adjudicate_pair(
+        SAMPLE_MENTIONS[0],
+        SAMPLE_MENTIONS[1],
+        greediness="strict",
+        client=fake,
+    )
+    assert fake.greediness_calls[-1] == "strict"
+
+    with pytest.raises(ValueError, match="greediness must be one of"):
+        resolve_mentions(SAMPLE_MENTIONS, greediness="extreme", client=fake)
+    with pytest.raises(ValueError, match="greediness must be one of"):
+        adjudicate_pair(
+            SAMPLE_MENTIONS[0],
+            SAMPLE_MENTIONS[1],
+            greediness="extreme",
+            client=fake,
+        )
